@@ -116,11 +116,12 @@ export default function WorkExecution({
   const [operations, setOperations] = useState<{ id: string; status: string; at: string }[]>([]),
     [id, setId] = useState(''),
     [visible, setVisible] = useState(false),
-    [data, setData] = useState<Execution | null>(null),
+    [stored, setData] = useState<Execution | null>(null),
     [error, setError] = useState(''),
     [chosen, setChosen] = useState<{ label: string; ids: string[] } | null>(null),
     [query, setQuery] = useState(''),
     [page, setPage] = useState(0);
+  const data = stored?.operation_id === id ? stored : null;
   const dialog = useRef<HTMLDialogElement>(null),
     opener = useRef<HTMLElement | null>(null),
     viewButton = useRef<HTMLButtonElement>(null);
@@ -161,7 +162,7 @@ export default function WorkExecution({
     if (!visible || !id) return;
     let live = true;
     let timer: number;
-    setData(null);
+    setData((previous) => (previous?.operation_id === id ? previous : null));
     setChosen(null);
     setError('');
     async function poll() {
@@ -197,7 +198,7 @@ export default function WorkExecution({
           id,
           label,
           description,
-          status: 'Not Started',
+          status: 'Awaiting record',
           started_at: null,
           completed_at: null,
           completed_checks: null,
@@ -405,11 +406,13 @@ export default function WorkExecution({
                   <p>
                     {s.status === 'Running'
                       ? 'No result has been committed yet.'
-                      : s.status === 'Not Started'
-                        ? 'This work has not started.'
-                        : s.id === 'auditing'
-                          ? 'No qualifying issue example was recorded in the selected scope.'
-                          : 'No qualifying example was recorded for this responsibility in the selected scope.'}
+                      : s.status === 'Awaiting record'
+                        ? 'No backend result has been recorded yet.'
+                        : s.status === 'Not Started'
+                          ? 'This work has not started.'
+                          : s.id === 'auditing'
+                            ? 'No qualifying issue example was recorded in the selected scope.'
+                            : 'No qualifying example was recorded for this responsibility in the selected scope.'}
                   </p>
                 )}
               </details>
