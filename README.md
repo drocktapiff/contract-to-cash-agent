@@ -24,6 +24,13 @@ Sarah’s persisted inbox. [Windows setup, demo flow, safeguards and screenshots
 The original Phase 6.1 application remains at `/legacy`; existing history is preserved.
 No OpenAI calls are needed for the document workflow.
 
+## Ledgerline 2.0 — Visible Automation Work (Stage 3.4)
+
+Maya’s four responsibilities — **Validation, Reconciliation, Auditing and Documentation** —
+now connect to actual recorded execution, original PDF examples and a direct human-review
+handoff. Fast processing shows completed results immediately; no fake progress or paid
+model request is introduced. [Windows setup, filming walkthrough, scope/recovery details and screenshots](docs/LEDGERLINE2_STAGE34.md).
+
 ## Ledgerline 2.0 — Management Dashboard Polish (Stage 3.3)
 
 Sarah’s Overview now leads with four KPIs, a reconciled current-work distribution

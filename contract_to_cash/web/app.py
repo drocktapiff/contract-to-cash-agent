@@ -48,6 +48,7 @@ from .demo_prepare import PrepareDemo, prepare
 from .management import ActionInput, save_action
 from .guided_demo import SarahDemo, complete_sarah
 from .document_workspace import DocumentWorkspace, WorkspaceCommand
+from .work_execution import read_execution
 from .selected_workflow import SelectedCommand, selected_operation
 from .human_review import ReviewCommand, review as human_review, preview as review_preview
 from .operational_activity import activity
@@ -708,6 +709,19 @@ def create_app(settings=None, runner=None):
     @app.post("/api/document-workspace/restart", dependencies=[Depends(writer)])
     async def document_restart(body: WorkspaceCommand):
         return await asyncio.to_thread(documents.load, True, body.expected_session, body)
+
+    @app.get(
+        "/api/document-workspace/sessions/{sid}/work-executions", dependencies=[Depends(reader)]
+    )
+    async def document_executions(sid: str):
+        return await asyncio.to_thread(read_execution, documents, sid)
+
+    @app.get(
+        "/api/document-workspace/sessions/{sid}/work-executions/{oid}",
+        dependencies=[Depends(reader)],
+    )
+    async def document_execution(sid: str, oid: str):
+        return await asyncio.to_thread(read_execution, documents, sid, oid)
 
     @app.get("/api/document-workspace/sessions/{sid}/events", dependencies=[Depends(reader)])
     async def document_events(sid: str):

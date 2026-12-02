@@ -220,6 +220,42 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
             store.events(run_id)
         self.assertEqual(failure.exception.status, 503)
 
+    async def test_live_coverage_uses_completed_tools_before_final_report(self):
+        from contract_to_cash.web.store import now
+
+        store = self.app.state.store
+        run_id = uuid4().hex
+        store.write_meta(dict(id=run_id, created_at=now(), status="running"))
+        with Journal(store.directory(run_id), io_lock=store.lock) as journal:
+            journal.run_id = run_id
+            tools = Tools(store.public_data(), journal)
+            journal.emit(
+                "tool.requested", tool="get_customer_evidence", arguments={"customer_ids": ["C008"]}
+            )
+            self.assertEqual(store.snapshot(run_id).customers_compared, [])
+            result = tools.get_customer_evidence(["C005", "C006", "C007"])
+            for _ in range(2):
+                journal.emit("tool.completed", tool="get_customer_evidence", result=result)
+            comparison = tools.compare_invoices("C008")
+            journal.emit("tool.completed", tool="compare_invoices", result=comparison)
+            document = tools.get_document(tools.data.customers["C009"]["contract_id"])
+            journal.emit("tool.completed", tool="get_document", result=document)
+            journal.emit("tool.failed", tool="compare_invoices", error="Test failure")
+            self.assertFalse((store.directory(run_id) / "report.json").exists())
+            snapshot = (await self.client.get("/api/runs/" + run_id)).json()
+            self.assertEqual(snapshot["customers_compared"], ["C005", "C006", "C007", "C008"])
+            self.assertEqual(
+                snapshot["customers_with_retrieved_documents"], ["C005", "C006", "C007", "C009"]
+            )
+            self.assertFalse(snapshot["screening_complete"])
+            self.assertEqual(snapshot["financial_totals"], {})
+            journal.save_report(
+                dict(customers_compared=["C005"], customers_with_retrieved_documents=["C005"])
+            )
+            # Once published, the authoritative report wins, including its omissions.
+            self.assertEqual(store.snapshot(run_id).customers_compared, ["C005"])
+            self.assertEqual(store.snapshot(run_id).customers_with_retrieved_documents, ["C005"])
+
     async def test_schema_inventory_and_validation(self):
         schema = (await self.client.get("/api/schema")).json()
         self.assertIn("Launch", schema["components"]["schemas"])

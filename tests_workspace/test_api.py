@@ -505,6 +505,87 @@ class WorkspaceApiTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(response.status_code, 403)
 
+    async def test_real_running_execution_read_only_progress_and_reconnection(self):
+        import asyncio
+        from threading import Event
+
+        snap = await self.load()
+        sid = snap["session_id"]
+        prefix = f"/api/document-workspace/sessions/{sid}"
+        ws = self.app.state.document_workspace
+        body = command(expected_session=sid).model_dump()
+        body["selected"] = [dict(id=w["work_item_id"], version=w["version"]) for w in snap["items"]]
+        self.assertEqual(
+            (await self.client.post(prefix + "/selected/close", json=body)).status_code, 403
+        )
+        self.assertEqual(
+            (await self.client.get(prefix + "/work-executions")).json()["operations"], []
+        )
+        entered, release = Event(), Event()
+        real = ws.revalidate
+
+        def hold_before_real_checks(session_id):
+            entered.set()
+            if not release.wait(15):
+                raise RuntimeError("Test did not release actual processing")
+            return real(session_id)
+
+        with patch.object(ws, "revalidate", side_effect=hold_before_real_checks):
+            task = asyncio.create_task(
+                self.client.post(prefix + "/selected/close", headers=self.headers, json=body)
+            )
+            try:
+                self.assertTrue(await asyncio.to_thread(entered.wait, 10))
+                response = await self.client.get(
+                    prefix + "/work-executions/" + body["operation_id"]
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                d = response.json()
+                self.assertEqual(d["status"], "running")
+                self.assertEqual(
+                    [s["status"] for s in d["stages"]],
+                    ["Running", "Running", "Running", "Not Started"],
+                )
+                self.assertFalse(any(s["completed_at"] for s in d["stages"]))
+                self.assertTrue(all(not s["examples"] for s in d["stages"]))
+                self.assertTrue(all(not o["case_ids"] for o in d["outcomes"]))
+            finally:
+                release.set()
+                completed = await task
+        self.assertEqual(completed.status_code, 200, completed.text)
+        d = (await self.client.get(prefix + "/work-executions/" + body["operation_id"])).json()
+        self.assertEqual(d["status"], "completed")
+        self.assertEqual(len(d["outcomes"][0]["case_ids"]), 73)
+        before = (await self.client.get(prefix + "/events")).json()
+        for _ in range(2):
+            self.assertEqual(
+                (await self.client.get(prefix + "/work-executions/" + body["operation_id"])).json(),
+                d,
+            )
+        self.assertEqual((await self.client.get(prefix + "/events")).json(), before)
+        self.assertEqual(
+            (
+                await self.client.get(
+                    prefix + "/work-executions/" + body["operation_id"],
+                    headers={"origin": "https://attacker.invalid"},
+                )
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            (
+                await self.client.post(
+                    prefix + "/work-executions/" + body["operation_id"],
+                    headers=self.headers,
+                    json={},
+                )
+            ).status_code,
+            405,
+        )
+        self.assertEqual(
+            (await self.client.get(prefix + "/work-executions/" + "0" * 32)).status_code, 404
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
