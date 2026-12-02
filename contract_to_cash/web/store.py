@@ -267,6 +267,25 @@ class Store:
                     and event["payload"]["tool"] == "screen_customers"
                 ):
                     candidates = event["payload"]["result"]["candidates"]
+            # Before report publication, show only successful, persisted tool results.
+            # A requested/failed tool is not coverage; repeated retrievals count once.
+            compared = set(report.get("customers_compared", []))
+            retrieved = set(report.get("customers_with_retrieved_documents", []))
+            if not report_file.exists():
+                for event in events:
+                    if event["type"] != "tool.completed":
+                        continue
+                    payload = event["payload"]
+                    result = payload["result"]
+                    if payload["tool"] == "get_customer_evidence":
+                        for case in result["cases"]:
+                            compared.add(case["customer_id"])
+                            if case["documents"]:
+                                retrieved.add(case["customer_id"])
+                    elif payload["tool"] == "compare_invoices":
+                        compared.add(result["customer_id"])
+                    elif payload["tool"] == "get_document":
+                        retrieved.add(result["customer_id"])
             metrics = dict(report.get("metrics", {}))
             # While the agent awaits its next response, count only actual persisted events.
             if status in ("queued", "running", "interrupted", "failed"):
@@ -314,10 +333,8 @@ class Store:
                 continuation=meta.get("continuation"),
                 interventions=human,
                 screening_complete=report.get("screening_complete", False),
-                customers_compared=report.get("customers_compared", []),
-                customers_with_retrieved_documents=report.get(
-                    "customers_with_retrieved_documents", []
-                ),
+                customers_compared=sorted(compared),
+                customers_with_retrieved_documents=sorted(retrieved),
                 findings=[finding_view(f) for f in report.get("findings", [])],
                 reviews=reviews,
                 candidates=candidates,

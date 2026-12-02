@@ -169,9 +169,13 @@ token usage, API costs or tool calls are invented by execution instrumentation.
 
 The original single-item and Process All Work entry points retain their existing
 functionality; this new execution view instruments **AI Powered Close** (selected close).
-Sarah’s advisor, financial safeguards, corrective actions, history and `/legacy` remain
-unchanged. New observation events do not count as extra human reviews, closures or
-management handoffs in Sarah’s projections.
+Sarah’s advisor, financial safeguards, corrective actions and history retain their existing
+behavior. New observation events do not count as extra human reviews, closures or
+management handoffs in Sarah’s projections. The legacy live coverage display also now
+uses successful persisted retrieval/comparison results before the final report exists,
+rather than showing zero throughout processing. Repeated results count once; requested
+or failed calls do not count. The published report remains authoritative for final coverage,
+financial totals and screening completion.
 
 ## Automated verification and screenshots
 
