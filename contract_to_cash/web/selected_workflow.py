@@ -121,8 +121,15 @@ def selected_operation(ws, sid, action, body):
                     "UPDATE workflow_operations SET status='running',result=? WHERE id=?",
                     (encoded(stub), body.operation_id),
                 )
+            execution = None
             try:
+                if action == "close":
+                    from .work_execution import Execution
+
+                    execution = Execution(ws, conn, sid, body)
                 current = ws.revalidate(sid)
+                if execution:
+                    execution.checked(current)
                 outcomes = []
                 with conn:
                     ws.execute(conn, "BEGIN IMMEDIATE")
@@ -510,6 +517,8 @@ def selected_operation(ws, sid, action, body):
                     result["financial_actions_executed"] = sum(
                         bool(e["financial_action_executed"]) for e in actual_events
                     )
+                    if execution:
+                        execution.documented(result)
                     ws.execute(
                         conn,
                         "UPDATE workflow_operations SET status='completed',result=? WHERE id=?",
@@ -517,6 +526,8 @@ def selected_operation(ws, sid, action, body):
                     )
                 return result
             except BaseException as exc:
+                if execution:
+                    execution.failed(exc)
                 with conn:
                     ws.execute(
                         conn,

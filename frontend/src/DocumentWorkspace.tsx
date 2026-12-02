@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, bootstrapSession, setCsrf } from './api';
 import './document-workspace.css';
+import WorkExecution, { Responsibilities } from './WorkExecution';
 import WorkWalkthrough from './WorkWalkthrough';
 import ManagementInbox from './ManagementInbox';
 import HumanReviewPanel, { type ReviewChoice } from './HumanReviewPanel';
@@ -197,6 +198,12 @@ export default function DocumentWorkspace() {
     [rationale, setRationale] = useState(''),
     [evidence, setEvidence] = useState<string[]>([]),
     [confirmed, setConfirmed] = useState(false);
+  const [executionRequest, setExecutionRequest] = useState<{
+    id: string;
+    sid: string;
+    error?: string;
+  } | null>(null);
+  const retryExecution = useRef<Action | null>(null);
   const [bulkResult, setBulkResult] = useState<BulkResult | null>(null);
   const [result, setResult] = useState<Result | null>(null),
     [readOnly, setReadOnly] = useState(false);
@@ -246,6 +253,8 @@ export default function DocumentWorkspace() {
   }, [snapshot?.processing_active]);
   useEffect(() => {
     setWalkShown(false);
+    setExecutionRequest(null);
+    retryExecution.current = null;
     setSelection({ sid: snapshot?.session_id ?? null, items: {} });
     setPage(0);
     setBulkResult(
@@ -339,6 +348,14 @@ export default function DocumentWorkspace() {
         key,
         body: { ...fields, operation_id: crypto.randomUUID().replaceAll('-', '') },
       };
+    if (a.mode === 'selected_close') {
+      retryExecution.current = a;
+      setExecutionRequest({
+        sid: sid!,
+        id: (lastRequest.current.body as { operation_id: string }).operation_id,
+      });
+      setAction(null);
+    }
     try {
       const path =
         a.mode === 'load' || a.mode === 'restart'
@@ -386,6 +403,12 @@ export default function DocumentWorkspace() {
         );
       lastRequest.current = null;
     } catch (e) {
+      if (a.mode === 'selected_close')
+        setExecutionRequest({
+          sid: sid!,
+          id: (lastRequest.current!.body as { operation_id: string }).operation_id,
+          error: (e as Error).message,
+        });
       setError((e as Error).message);
       setNotice(
         'The operation was not confirmed in this browser. Retry the same form to reuse its operation ID, or refresh to inspect retained state.',
@@ -474,6 +497,8 @@ export default function DocumentWorkspace() {
         <button
           onClick={() => {
             if (viewSarah) void refresh().catch((e) => setError((e as Error).message));
+            setExecutionRequest(null);
+            retryExecution.current = null;
             setViewSarah((v) => !v);
             setDetail(null);
             setSelection({ sid: snapshot?.session_id ?? null, items: {} });
@@ -565,6 +590,34 @@ export default function DocumentWorkspace() {
               </p>
             )}
             {!viewSarah && (
+              <>
+                <Responsibilities />
+                <WorkExecution
+                  key={snapshot.session_id}
+                  sid={snapshot.session_id}
+                  revision={snapshot}
+                  request={executionRequest}
+                  onRetry={() => {
+                    if (retryExecution.current) setAction(retryExecution.current);
+                  }}
+                  onContinue={() => {
+                    setFilter('Awaiting My Review');
+                    setSearch('');
+                    setPage(0);
+                    requestAnimationFrame(() =>
+                      document
+                        .getElementById('maya-review-filters')
+                        ?.scrollIntoView({ block: 'start' }),
+                    );
+                  }}
+                  onOpen={(id) => {
+                    const work = snapshot.items.find((w) => w.work_item_id === id);
+                    if (work) void openItem(work);
+                  }}
+                />
+              </>
+            )}
+            {!viewSarah && (
               <section className="mw-metrics" aria-label="Work metrics">
                 {[
                   ['Work received', 'total', snapshot.business_counts.total],
@@ -607,7 +660,11 @@ export default function DocumentWorkspace() {
                 }}
               />
             ) : (
-              <section className="mw-queue" aria-label="Revenue operations work queue">
+              <section
+                id="maya-work-queue"
+                className="mw-queue"
+                aria-label="Revenue operations work queue"
+              >
                 <section className="hr-next" aria-label="Human review queue">
                   <div>
                     <strong>
@@ -849,7 +906,7 @@ export default function DocumentWorkspace() {
                     Auto Complete All
                   </button>
                 </details>
-                <div className="mw-filters">
+                <div id="maya-review-filters" className="mw-filters">
                   <div role="group" aria-label="Work queue filters">
                     {[
                       'Needs My Attention',

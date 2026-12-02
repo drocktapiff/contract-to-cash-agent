@@ -8,7 +8,7 @@ import tempfile
 import time
 from playwright.sync_api import sync_playwright, expect
 from scripts.smoke_web import ready
-from scripts.review_browser import review_prepared
+from scripts.review_browser import review_prepared, dismiss_work_execution
 
 
 def main():
@@ -77,6 +77,8 @@ def main():
                         ) as response:
                             d.get_by_role("button", name="Confirm " + label, exact=True).click()
                         assert response.value.ok, response.value.text()
+                        if suffix == "/selected/close":
+                            dismiss_work_execution(page)
                         return response.value.json()
 
                     page.goto("/", wait_until="networkidle")
