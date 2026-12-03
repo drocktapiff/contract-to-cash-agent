@@ -683,3 +683,25 @@
     flex-wrap: wrap;
   }
 }
+@media (max-width: 850px) {
+  .we-sequence {
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.35fr) minmax(0, 0.8fr) minmax(
+        0,
+        1.35fr
+      ) minmax(0, 0.8fr);
+  }
+}
+@media (max-width: 380px) {
+  .we-sequence {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .mywork .we-sequence button {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    padding: 0.5rem;
+  }
+  .we-sequence button:last-child {
+    grid-column: 1 / -1;
+  }
+}
