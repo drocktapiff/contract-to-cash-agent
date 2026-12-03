@@ -51,3 +51,4 @@ jobs:
       - run: python -m scripts.smoke_work_lifecycle
       - run: python -m scripts.smoke_management_performance
       - run: python -m scripts.smoke_visible_work
+      - run: python -m scripts.smoke_execution_replay

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, bootstrapSession, setCsrf } from './api';
 import './document-workspace.css';
-import WorkExecution, { Responsibilities } from './WorkExecution';
+import WorkExecution from './WorkExecution';
 import WorkWalkthrough from './WorkWalkthrough';
 import ManagementInbox from './ManagementInbox';
 import HumanReviewPanel, { type ReviewChoice } from './HumanReviewPanel';
@@ -348,7 +348,10 @@ export default function DocumentWorkspace() {
         key,
         body: { ...fields, operation_id: crypto.randomUUID().replaceAll('-', '') },
       };
-    if (a.mode === 'selected_close') {
+    if (
+      a.mode === 'selected_close' ||
+      (!a.item && ['auto_all', 'auto', 'routine'].includes(a.mode))
+    ) {
       retryExecution.current = a;
       setExecutionRequest({
         sid: sid!,
@@ -403,7 +406,10 @@ export default function DocumentWorkspace() {
         );
       lastRequest.current = null;
     } catch (e) {
-      if (a.mode === 'selected_close')
+      if (
+        a.mode === 'selected_close' ||
+        (!a.item && ['auto_all', 'auto', 'routine'].includes(a.mode))
+      )
         setExecutionRequest({
           sid: sid!,
           id: (lastRequest.current!.body as { operation_id: string }).operation_id,
@@ -591,7 +597,6 @@ export default function DocumentWorkspace() {
             )}
             {!viewSarah && (
               <>
-                <Responsibilities />
                 <WorkExecution
                   key={snapshot.session_id}
                   sid={snapshot.session_id}

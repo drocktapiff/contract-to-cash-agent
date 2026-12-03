@@ -25,6 +25,13 @@ class ExecutionTests(unittest.TestCase):
         self.snap = self.ws.load()
         self.sid = self.snap["session_id"]
 
+    def events(self):
+        with self.ws.database(self.ws.directory(self.sid) / "journal.sqlite3") as conn:
+            return [
+                json.loads(r[0])
+                for r in self.ws.rows(conn, "SELECT body FROM workflow_events ORDER BY sequence")
+            ]
+
     def body(self, items=None):
         return SelectedCommand(
             **command(expected_session=self.sid).model_dump(),
@@ -39,6 +46,77 @@ class ExecutionTests(unittest.TestCase):
         with patch("socket.create_connection", side_effect=AssertionError("No provider calls")):
             result = selected_operation(self.ws, self.sid, "close", body)
         return result, read_execution(self.ws, self.sid, body.operation_id)
+
+    def test_bulk_entry_points_record_their_own_real_work(self):
+        for mode in ("auto_all", "routine", "auto"):
+            with self.subTest(mode=mode):
+                if mode != "auto_all":
+                    self.snap = self.ws.load(
+                        restart=True,
+                        expected_session=self.sid,
+                        command=command(expected_session=self.sid),
+                    )
+                    self.sid = self.snap["session_id"]
+                body = command(expected_session=self.sid)
+                with patch(
+                    "socket.create_connection", side_effect=AssertionError("No provider calls")
+                ):
+                    result = self.ws.perform(self.sid, mode, body)
+                data = read_execution(self.ws, self.sid, body.operation_id)
+                self.assertEqual(data["operation_kind"], mode)
+                self.assertEqual(result["prepared_for_review"], 73)
+                self.assertEqual(result["automatically_closed"], 0)
+                self.assertEqual([len(o["case_ids"]) for o in data["outcomes"]], [73, 73, 29, 0])
+                self.assertEqual(
+                    len(data["stages"][3]["entries"]), 73 if mode == "routine" else 102
+                )
+                before = self.events()
+                self.assertEqual(self.ws.perform(self.sid, mode, body), result)
+                self.assertEqual(self.events(), before)
+
+    def test_case_log_entries_retain_actual_values_and_committed_audits(self):
+        _, data = self.run_close()
+        fresh = self.ws.revalidate(self.sid)
+        events = {e["id"]: e for e in self.events()}
+        for stage in data["stages"]:
+            self.assertEqual(len({e["item_id"] for e in stage["entries"]}), len(stage["entries"]))
+            for entry in stage["entries"]:
+                work = fresh[entry["item_id"]]
+                self.assertTrue(entry["sources"])
+                self.assertIn(entry["item_id"], stage["case_ids"])
+                if stage["id"] == "validation":
+                    self.assertEqual(
+                        [d["fields"] for d in entry["checked_fields"]],
+                        [f["fields"] for f in work["supporting_facts"].values()],
+                    )
+                if stage["id"] == "reconciliation":
+                    self.assertEqual(entry["comparison"], work["financial_impact"])
+                if stage["id"] == "auditing":
+                    self.assertFalse(work["automation_eligible"])
+                    self.assertEqual(entry["issue"], work["eligibility_reason"])
+                if stage["id"] == "documentation":
+                    self.assertTrue(entry["event_references"])
+                    for ref in entry["event_references"]:
+                        self.assertEqual(events[ref["id"]]["item_id"], entry["item_id"])
+                        self.assertEqual(events[ref["id"]]["operation_id"], data["operation_id"])
+
+    def test_bulk_interruption_never_claims_documentation_or_preparation(self):
+        body = command(expected_session=self.sid)
+        with patch.object(Execution, "documented", side_effect=RuntimeError("private detail")):
+            with self.assertRaises(RuntimeError):
+                self.ws.perform(self.sid, "auto_all", body)
+        data = read_execution(self.ws, self.sid, body.operation_id)
+        self.assertEqual(data["status"], "interrupted")
+        self.assertEqual(data["stages"][3]["status"], "Failed")
+        self.assertEqual(data["outcomes"][0]["case_ids"], [])
+        self.assertNotIn("private detail", json.dumps(data))
+        self.assertFalse(
+            any(w["status"] == "Awaiting Maya Review" for w in self.ws.snapshot()["items"])
+        )
+        self.ws.perform(self.sid, "auto_all", body)
+        retried = read_execution(self.ws, self.sid, body.operation_id)
+        self.assertNotEqual(data["attempt_id"], retried["attempt_id"])
+        self.assertEqual(len(retried["outcomes"][0]["case_ids"]), 73)
 
     def test_real_four_responsibilities_share_actual_pass_and_commit(self):
         result, data = self.run_close()
@@ -261,7 +339,9 @@ class ExecutionTests(unittest.TestCase):
 
     def test_historical_uninstrumented_work_is_not_reconstructed_as_execution(self):
         b = command()
-        self.ws.perform(self.sid, "routine", b)
+        # Execute the original workflow without the new observer, as historical runs did.
+        with patch("contract_to_cash.web.work_execution.Execution", return_value=None):
+            self.ws.perform(self.sid, "routine", b)
         d = read_execution(self.ws, self.sid, b.operation_id)
         self.assertFalse(d["instrumented"])
         self.assertTrue(all(s["status"] == "Not Applicable" for s in d["stages"]))

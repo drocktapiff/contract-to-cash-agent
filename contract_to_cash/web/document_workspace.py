@@ -845,8 +845,17 @@ class DocumentWorkspace:
                         "UPDATE workflow_operations SET status='running' WHERE id=?",
                         (body.operation_id,),
                     )
+                execution = None
                 try:
+                    if wid is None and mode in ("routine", "auto", "auto_all"):
+                        from .work_execution import Execution
+
+                        execution = Execution(
+                            self, conn, sid, body, selected=self.works(conn), kind=mode
+                        )
                     current = self.revalidate(sid)
+                    if execution:
+                        execution.checked(current)
                     result = dict(
                         automatically_closed=0,
                         prepared_for_review=0,
@@ -1216,6 +1225,8 @@ class DocumentWorkspace:
                             total_examined=len(works),
                             queue_outcome=queue_counts(all_work),
                         )
+                        if execution:
+                            execution.documented(result)
                         self.execute(
                             conn,
                             "UPDATE workflow_operations SET status='completed',result=? WHERE id=?",
@@ -1223,6 +1234,8 @@ class DocumentWorkspace:
                         )
                     return result
                 except BaseException as exc:
+                    if execution:
+                        execution.failed(exc)
                     with conn:
                         self.execute(
                             conn,

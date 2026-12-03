@@ -70,15 +70,25 @@ def example(ws, sid, work, metadata, **values):
 
 
 class Execution:
-    def __init__(self, ws, conn, sid, body):
+    def __init__(self, ws, conn, sid, body, selected=None, kind="selected_close"):
         self.ws, self.conn, self.sid, self.body = ws, conn, sid, body
         self.attempt = uuid4().hex
-        self.ids = {s.id for s in body.selected}
+        self.ids = (
+            {s.id for s in body.selected}
+            if selected is None
+            else {w["work_item_id"] for w in selected}
+        )
         self.current = {}
         self.documents = ws.documents(conn)
         with conn:
             self.started = self.emit(
-                "work_execution_started", selected=[s.model_dump() for s in body.selected]
+                "work_execution_started",
+                selected=(
+                    [s.model_dump() for s in body.selected]
+                    if selected is None
+                    else [dict(id=w["work_item_id"], version=w["version"]) for w in selected]
+                ),
+                operation_kind=kind,
             )
             self.pass_start = self.emit(
                 "work_execution_milestone",
@@ -237,6 +247,56 @@ class Execution:
                 ),
             ),
         ]
+        for stage in stages:
+            candidates = (
+                valid
+                if stage["id"] == "validation"
+                else comparisons if stage["id"] == "reconciliation" else issues
+            )
+            entries = []
+            for work in candidates:
+                values = dict(result=work["eligibility_reason"])
+                if stage["id"] == "validation" or (
+                    stage["id"] == "auditing" and not work.get("financial_impact")
+                ):
+                    values["checked_fields"] = [
+                        dict(
+                            document_id=f["document_id"],
+                            fields=f["fields"],
+                            validation_errors=f.get("validation_errors", []),
+                            evidence=next(
+                                (
+                                    d.get("evidence", {})
+                                    for d in self.documents
+                                    if d["document_id"] == f["document_id"]
+                                ),
+                                {},
+                            ),
+                        )
+                        for f in work["supporting_facts"].values()
+                    ]
+                    values["result"] = (
+                        "Source fields re-extracted and required-field checks recorded."
+                        if work not in field_issues
+                        else "Source fields checked; field-validation issues retained for review."
+                    )
+                elif stage["id"] == "reconciliation":
+                    values["comparison"] = work["financial_impact"]
+                if stage["id"] == "auditing":
+                    values["issue"] = work["eligibility_reason"]
+                    values["result"] = work["eligibility_reason"]
+                    if work.get("financial_impact"):
+                        values["comparison"] = work["financial_impact"]
+                entry = example(self.ws, self.sid, work, self.documents, **values)
+                entry["status"] = (
+                    "Completed with Exceptions"
+                    if work["work_item_id"] in stage["exception_case_ids"]
+                    else "Completed"
+                )
+                entries.append(entry)
+            # Put the existing representative example first, without copying its facts.
+            preferred = stage["examples"][0]["item_id"] if stage["examples"] else None
+            stage["entries"] = sorted(entries, key=lambda e: e["item_id"] != preferred)
         with self.conn:
             self.emit(
                 "work_execution_milestone",
@@ -250,12 +310,16 @@ class Execution:
 
     def documented(self, result):
         """Called inside the existing final work transaction; never commit here."""
-        processed = {
-            r["id"]
-            for r in result["per_item"]
-            if r["outcome"] in ("prepared", "requires_review", "blocked")
-            and r["id"] in self.current
-        }
+        processed = (
+            self.ids & self.current.keys()
+            if "per_item" not in result
+            else {
+                r["id"]
+                for r in result["per_item"]
+                if r["outcome"] in ("prepared", "requires_review", "blocked")
+                and r["id"] in self.current
+            }
+        )
         event_rows = [
             json.loads(r[0])
             for r in self.ws.rows(
@@ -273,6 +337,7 @@ class Execution:
                 "evidence_validation_recorded",
                 "automated_check_prepared",
                 "human_review_requested",
+                "automatic_disposition_applied",
             )
         ]
         ids = {e["item_id"] for e in actual}
@@ -311,7 +376,7 @@ class Execution:
             id="documentation",
             status=(
                 "Completed with Exceptions"
-                if result["blocked"] or result["failed"]
+                if result.get("blocked") or result.get("failed")
                 else "Completed"
             ),
             started_at=self.doc_start["at"],
@@ -326,11 +391,27 @@ class Execution:
             ),
             completed_checks=len(ids),
             exception_case_ids=sorted(
-                r["id"] for r in result["per_item"] if r["outcome"] in ("blocked", "failed")
+                r["id"] for r in result.get("per_item", []) if r["outcome"] in ("blocked", "failed")
             ),
             examples=[ex] if ex else [],
             event_ids=[e["id"] for e in actual],
         )
+        stage["entries"] = [
+            example(
+                self.ws,
+                self.sid,
+                self.current[i],
+                self.documents,
+                result="Original sources retained with committed work-item audit records; no billing changes authorized.",
+                status="Completed",
+                event_references=[
+                    dict(id=e["id"], type=e["type"], at=e["at"])
+                    for e in actual
+                    if e["item_id"] == i
+                ],
+            )
+            for i in sorted(ids, key=lambda i: i != (ex["item_id"] if ex else None))
+        ]
         self.emit("work_execution_milestone", stages=[stage])
 
     def failed(self, exc):
@@ -356,6 +437,13 @@ def read_execution(ws, sid, oid=None):
             )
         ]
         works = {w["work_item_id"]: w for w in ws.works(conn)}
+        preparation_events = [
+            json.loads(r[0])
+            for r in ws.rows(
+                conn,
+                "SELECT body FROM workflow_events WHERE json_extract(body,'$.type')='automated_check_prepared'",
+            )
+        ]
     listed = [
         dict(
             id=o["id"],
@@ -417,6 +505,15 @@ def read_execution(ws, sid, oid=None):
     result = json.loads(op["result"]) if op["result"] else {}
     per_item = result.get("per_item", []) if op["status"] == "completed" else []
     prepared = sorted(r["id"] for r in per_item if r["outcome"] == "prepared")
+    selected_ids = [s["id"] for s in start["details"]["selected"]] if start else []
+    if (
+        start
+        and start["details"].get("operation_kind", "selected_close") != "selected_close"
+        and op["status"] == "completed"
+    ):
+        # Read the actual committed preparation events, never infer success from eligibility.
+        prepared = sorted({e["item_id"] for e in preparation_events if e["operation_id"] == oid})
+        per_item = [dict(id=i, outcome="recorded") for i in selected_ids]
     pending = sorted(
         i
         for i in {r["id"] for r in per_item}
@@ -430,6 +527,9 @@ def read_execution(ws, sid, oid=None):
     return dict(
         session_id=sid,
         operation_id=oid,
+        automatically_closed=(
+            result.get("automatically_closed") if op["status"] == "completed" else None
+        ),
         instrumented=bool(start),
         attempt_id=attempt,
         status=op["status"],
@@ -443,7 +543,8 @@ def read_execution(ws, sid, oid=None):
             ),
             dict(id="blocked", label="Failed or blocked cases", case_ids=failed),
         ],
-        selected_ids=[s["id"] for s in start["details"]["selected"]] if start else [],
+        selected_ids=selected_ids,
+        operation_kind=start["details"].get("operation_kind", "selected_close") if start else None,
         current_cases=[
             dict(id=w["work_item_id"], customer_id=w["customer_id"], status=w["status"])
             for w in works.values()

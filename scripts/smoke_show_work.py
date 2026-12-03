@@ -8,7 +8,7 @@ import tempfile
 import time
 from playwright.sync_api import sync_playwright, expect
 from scripts.smoke_web import ready
-from scripts.review_browser import review_prepared
+from scripts.review_browser import dismiss_work_execution, review_prepared
 
 
 def main():
@@ -82,6 +82,8 @@ def main():
                                 "button", name="Confirm " + label, exact=True
                             ).click()
                         assert response.value.ok, response.value.text()
+                        if suffix == "/process/auto_all":
+                            dismiss_work_execution(page)
                         return response.value.json()
 
                     page.goto("/", wait_until="networkidle")
