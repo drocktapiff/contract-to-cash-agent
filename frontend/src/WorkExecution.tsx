@@ -27,27 +27,6 @@ const RESPONSIBILITIES = [
     'D',
   ],
 ];
-export function Responsibilities() {
-  return (
-    <section className="we-responsibilities" aria-label="Maya’s Responsibilities">
-      <header>
-        <h2>Maya’s Responsibilities</h2>
-        <span>The repetitive groundwork · human accountability remains with Maya</span>
-      </header>
-      <div>
-        {RESPONSIBILITIES.map(([id, label, description, icon]) => (
-          <article key={id}>
-            <span className="we-icon" aria-hidden="true">
-              {icon}
-            </span>
-            <h3>{label}</h3>
-            <p>{description}</p>
-          </article>
-        ))}
-      </div>
-    </section>
-  );
-}
 type Source = {
   document_type?: string;
   document_id: string;
@@ -67,7 +46,13 @@ type Example = {
   comparison?: Record<string, unknown>;
   sources: Source[];
   evidence: unknown[];
-  event_references?: unknown[];
+  event_references?: { id: string; type: string; at: string }[];
+  status?: string;
+  checked_fields?: {
+    document_id: string;
+    fields: Record<string, unknown>;
+    validation_errors: string[];
+  }[];
 };
 type Stage = {
   id: string;
@@ -81,13 +66,16 @@ type Stage = {
   source_document_ids: string[];
   exception_case_ids: string[];
   examples: Example[];
+  entries?: Example[];
   event_ids: string[];
   failure?: string;
 };
 type Execution = {
   operation_id: string;
+  operation_kind?: string;
   attempt_id: string;
   instrumented: boolean;
+  automatically_closed?: number | null;
   status: string;
   stages: Stage[];
   events: { id: string; at: string; type: string; details: Record<string, unknown> }[];
@@ -122,6 +110,24 @@ export default function WorkExecution({
     [query, setQuery] = useState(''),
     [page, setPage] = useState(0);
   const data = stored?.operation_id === id ? stored : null;
+  const [step, setStep] = useState(0);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [logQuery, setLogQuery] = useState('');
+  const [logPage, setLogPage] = useState(0);
+  const stageHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    setStep(0);
+    setExpanded({});
+    setLogQuery('');
+    setLogPage(0);
+  }, [id]);
+  function navigate(next: number) {
+    setStep(next);
+    setChosen(null);
+    setLogQuery('');
+    setLogPage(0);
+    requestAnimationFrame(() => stageHeading.current?.focus());
+  }
   const dialog = useRef<HTMLDialogElement>(null),
     opener = useRef<HTMLElement | null>(null),
     viewButton = useRef<HTMLButtonElement>(null);
@@ -225,12 +231,25 @@ export default function WorkExecution({
     opener.current = document.activeElement as HTMLElement;
     setVisible(true);
   }
+  const stage = stages[Math.min(step, 3)];
+  const entries = stage.entries ?? stage.examples;
+  const matching = entries.filter((ex) =>
+    `${ex.customer_name} ${ex.customer_id} ${ex.item_id} ${ex.issue ?? ''}`
+      .toLowerCase()
+      .includes(logQuery.toLowerCase()),
+  );
+  const logNames: Record<string, string> = {
+    validation: 'Source extraction & required-field verification',
+    reconciliation: 'Recorded financial comparison',
+    auditing: 'Exception identified for human judgment',
+    documentation: 'Source association & work-item audit recording',
+  };
   return (
     <>
       <div className="we-entry">
-        <span>Validation · Reconciliation · Auditing · Documentation</span>
+        <span>Inspect saved processing results and original evidence.</span>
         <button ref={viewButton} disabled={!id} onClick={open}>
-          View Work Performed
+          View Work Completed
         </button>
       </div>
       <dialog
@@ -244,7 +263,11 @@ export default function WorkExecution({
       >
         <header className="we-heading">
           <div>
-            <span className="mw-eyebrow">AUTOMATION PREPARES · MAYA VERIFIES</span>
+            <span className="mw-eyebrow">
+              {done
+                ? 'RECORDED EXECUTION · PRESENTER-CONTROLLED REPLAY'
+                : 'ACTUAL PROCESSING RECORD'}
+            </span>
             <h2>Ledgerline at Work</h2>
             <p>Deterministic document validation and reconciliation. No live AI model request.</p>
           </div>
@@ -252,7 +275,9 @@ export default function WorkExecution({
         </header>
         <div className="we-record">
           <span>
-            {data ? `Recorded operation · ${data.status}` : 'Waiting for recorded acceptance'}
+            {data
+              ? `${data.operation_kind === 'selected_close' ? 'Selected administrative checks' : data.operation_kind === 'routine' ? 'Routine administrative processing' : 'Bulk administrative processing & exception routing'} · ${data.status}`
+              : 'Waiting for recorded acceptance'}
           </span>
           {operations.length > 0 && (
             <label>
@@ -274,261 +299,464 @@ export default function WorkExecution({
             </label>
           )}
         </div>
-        {error && (
-          <p role="status" className="we-notice">
-            {error}
-          </p>
-        )}
-        {request?.error && (
-          <p className="we-notice">
-            The browser did not confirm the POST response. This view reads saved records only.{' '}
+        <nav className="we-sequence" aria-label="Execution stages">
+          {stages.map((s, i) => (
             <button
-              onClick={() => {
-                setVisible(false);
-                onRetry();
-              }}
-            >
-              Retry original confirmation
-            </button>
-          </p>
-        )}
-        {done && <h3 className="we-performed">Work Performed by Ledgerline</h3>}
-        {data && !data.instrumented && (
-          <p>
-            No execution milestones were recorded for this historical operation. No stages have been
-            reconstructed as completed.
-          </p>
-        )}
-        <p className="we-scope">
-          Validation, Reconciliation and Auditing share one actual revalidation pass. Completed
-          stages appear immediately; they are not replayed as live activity.
-        </p>
-        <div className="we-stages">
-          {stages.map((s) => (
-            <article
               key={s.id}
-              className={'we-stage we-' + s.status.toLowerCase().replaceAll(' ', '-')}
-              aria-label={s.label + ' execution'}
+              aria-current={step === i ? 'step' : undefined}
+              onClick={() => navigate(i)}
             >
+              <span>{i + 1}</span>
+              <strong>{s.label}</strong>
+              <small>{s.status}</small>
+            </button>
+          ))}
+          <button
+            disabled={!done}
+            aria-current={step === 4 ? 'step' : undefined}
+            onClick={() => navigate(4)}
+          >
+            <span>✓</span>
+            <strong>Results</strong>
+            <small>{done ? 'Recorded outcomes' : 'Not yet committed'}</small>
+          </button>
+        </nav>
+        <div className="we-body">
+          {error && (
+            <p role="status" className="we-notice">
+              {error}
+            </p>
+          )}
+          {request?.error && (
+            <p className="we-notice">
+              The browser did not confirm the POST response. Saved records are read only.{' '}
+              <button
+                onClick={() => {
+                  setVisible(false);
+                  onRetry();
+                }}
+              >
+                Retry original confirmation
+              </button>
+            </p>
+          )}
+          {data && !data.instrumented && (
+            <p>
+              No execution milestones were recorded for this historical operation. No stages have
+              been reconstructed as completed.
+            </p>
+          )}
+          {step < 4 ? (
+            <section className="we-stage" aria-label={stage.label + ' execution'}>
               <header>
-                <h3>{s.label}</h3>
-                <span className="we-status">{s.status}</span>
-              </header>
-              <p>{s.description}</p>
-              {s.completed_checks !== null && (
-                <div className="we-stage-results">
-                  <button onClick={() => select(s.label + ' · checked cases', s.case_ids)}>
-                    {s.completed_checks} recorded case checks
-                  </button>
-                  <button onClick={() => select(s.label + ' · exceptions', s.exception_case_ids)}>
-                    {s.exception_case_ids.length} exceptions
-                  </button>
+                <div>
+                  <span className="mw-eyebrow">STAGE {step + 1} OF 4 · SAVED EVIDENCE</span>
+                  <h3 tabIndex={-1} ref={stageHeading}>
+                    {stage.label}
+                  </h3>
                 </div>
-              )}
-              {s.failure && <p className="we-notice">{s.failure}</p>}
-              <details>
-                <summary>See What Ledgerline Did</summary>
-                {s.examples.length ? (
-                  s.examples.map((ex) => (
-                    <div className="we-example" key={ex.item_id}>
-                      <strong>
-                        {ex.customer_name || ex.customer_id} · {ex.customer_id} · {ex.item_id}
-                      </strong>
-                      {ex.field && (
-                        <dl>
-                          <div>
-                            <dt>Checked field</dt>
-                            <dd>{ex.field}</dd>
-                          </div>
-                          <div>
-                            <dt>Extracted value</dt>
-                            <dd>{ex.value}</dd>
-                          </div>
-                          <div>
-                            <dt>Source record</dt>
-                            <dd>{ex.source_document_id}</dd>
-                          </div>
-                        </dl>
-                      )}
-                      {ex.comparison && (
-                        <dl>
-                          {Object.entries(ex.comparison).map(([k, v]) => (
-                            <div key={k}>
-                              <dt>
-                                {(
-                                  {
-                                    expected_total: 'Contract-based expected total',
-                                    invoiced_total: 'Invoiced total',
-                                    difference: 'Calculated difference',
-                                  } as Record<string, string>
-                                )[k] ?? title(k)}
-                              </dt>
-                              <dd>{String(v ?? 'Unknown')}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      )}
-                      {ex.issue && <p className="we-issue">{ex.issue}</p>}
-                      <p>{ex.result}</p>
-                      <button
-                        onClick={() => {
-                          setVisible(false);
-                          onOpen(ex.item_id);
-                        }}
-                      >
-                        Open supporting work item
-                      </button>
-                      <div className="we-sources">
-                        {ex.sources.map((d) => (
-                          <a key={d.file_hash} href={d.pdf_url} target="_blank" rel="noreferrer">
-                            Original PDF · {d.document_type ?? 'source'} · {d.document_id} ·{' '}
-                            {d.filename}
-                          </a>
-                        ))}
-                      </div>
-                      <details>
-                        <summary>Evidence and recorded provenance</summary>
-                        <pre>
-                          {JSON.stringify(
-                            {
-                              sources: ex.sources,
-                              evidence: ex.evidence,
-                              event_references: ex.event_references,
-                            },
-                            null,
-                            2,
-                          )}
-                        </pre>
-                      </details>
-                    </div>
-                  ))
-                ) : (
-                  <p>
-                    {s.status === 'Running'
-                      ? 'No result has been committed yet.'
-                      : s.status === 'Awaiting record'
-                        ? 'No backend result has been recorded yet.'
-                        : s.status === 'Not Started'
-                          ? 'This work has not started.'
-                          : s.id === 'auditing'
-                            ? 'No qualifying issue example was recorded in the selected scope.'
-                            : 'No qualifying example was recorded for this responsibility in the selected scope.'}
-                  </p>
+                <span className="we-status">{stage.status}</span>
+              </header>
+              <p className="we-scope">
+                {step < 3
+                  ? 'One shared revalidation pass: extraction, financial rules and exception classification. Entries below are case results within that pass, not separate calls or independently timed tasks.'
+                  : 'Source associations and audit records committed with the work preparation. Preserving evidence does not authorize a billing change.'}
+              </p>
+              <div className="we-stage-results">
+                {stage.completed_checks !== null && (
+                  <>
+                    <button
+                      onClick={() => select(stage.label + ' · checked cases', stage.case_ids)}
+                    >
+                      {stage.completed_checks} recorded case checks
+                    </button>
+                    <button
+                      onClick={() =>
+                        select(stage.label + ' · exceptions', stage.exception_case_ids)
+                      }
+                    >
+                      {stage.exception_case_ids.length} exceptions
+                    </button>
+                  </>
                 )}
-              </details>
-              <details>
-                <summary>Operation references &amp; timestamps</summary>
-                <p>
-                  Started: {time(s.started_at)} · Completed: {time(s.completed_at)}
+                <span>
+                  {time(stage.started_at)} → {time(stage.completed_at)}
+                </span>
+              </div>
+              {stage.failure && <p className="we-notice">{stage.failure}</p>}
+              {!stage.entries && stage.examples.length > 0 && (
+                <p className="we-notice">
+                  This earlier execution retained representative examples only. A complete case log
+                  was not recorded; no missing entries have been reconstructed.
                 </p>
-                <small>
-                  Operation {id} · Attempt {data?.attempt_id ?? 'Not yet recorded'}
-                </small>
+              )}
+              <div className="we-log-heading">
+                <h4>Recorded execution log</h4>
+                <label>
+                  Find a case
+                  <input
+                    type="search"
+                    value={logQuery}
+                    onChange={(e) => {
+                      setLogQuery(e.target.value);
+                      setLogPage(0);
+                    }}
+                  />
+                </label>
+              </div>
+              {matching.slice(logPage * 6, logPage * 6 + 6).map((ex) => {
+                const key = `${id}:${stage.id}:${ex.item_id}`;
+                return (
+                  <details
+                    key={key}
+                    className="we-log-entry"
+                    open={!!expanded[key]}
+                    onToggle={(e) => {
+                      const isOpen = e.currentTarget.open;
+                      setExpanded((prev) =>
+                        prev[key] === isOpen ? prev : { ...prev, [key]: isOpen },
+                      );
+                    }}
+                  >
+                    <summary>
+                      <span className="we-log-dot" aria-hidden="true" />
+                      <span>
+                        <strong>{logNames[stage.id]}</strong>
+                        <small>
+                          {ex.customer_name || ex.customer_id} · {ex.customer_id} · {ex.item_id} ·{' '}
+                          {ex.sources.length} source references
+                        </small>
+                      </span>
+                      <span className="we-status">{ex.status ?? stage.status}</span>
+                      <span className="we-expand">Inspect evidence</span>
+                    </summary>
+                    <div className="we-example">
+                      <p className="we-result">{ex.result}</p>
+                      <div className="we-evidence-grid">
+                        <div>
+                          {ex.checked_fields?.map((doc) => (
+                            <section className="we-field-group" key={doc.document_id}>
+                              <h5>{doc.document_id} · extracted source values</h5>
+                              <Fields fields={visibleFields(doc.fields).slice(0, 5)} />
+                              {Object.keys(doc.fields).length > 5 && (
+                                <details>
+                                  <summary>All extracted fields</summary>
+                                  <Fields fields={visibleFields(doc.fields).slice(5)} />
+                                </details>
+                              )}
+                              <p>
+                                {doc.validation_errors.length
+                                  ? doc.validation_errors.join('; ')
+                                  : 'No field-validation errors recorded for this source.'}
+                              </p>
+                            </section>
+                          ))}
+                          {ex.field && !ex.checked_fields && (
+                            <Fields
+                              fields={[
+                                [ex.field, ex.value],
+                                ['Source record', ex.source_document_id],
+                              ]}
+                            />
+                          )}
+                          {ex.comparison && (
+                            <table className="we-comparison">
+                              <caption>Deterministic financial comparison</caption>
+                              <thead>
+                                <tr>
+                                  <th>Recorded measure</th>
+                                  <th>Source-backed value</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {Object.entries(ex.comparison).map(([k, v]) => (
+                                  <tr key={k}>
+                                    <th scope="row">
+                                      {(
+                                        {
+                                          expected_total: 'Contract-based expected total',
+                                          invoiced_total: 'Invoiced total',
+                                          difference: 'Calculated difference',
+                                        } as Record<string, string>
+                                      )[k] ?? title(k)}
+                                    </th>
+                                    <td>{String(v ?? 'Unknown')}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                          {ex.issue && (
+                            <div className="we-issue">
+                              <h5>Unresolved issue</h5>
+                              <p>{ex.issue}</p>
+                              <p>
+                                Human judgment or additional authority required. No correction
+                                authorized.
+                              </p>
+                            </div>
+                          )}
+                          {ex.event_references && (
+                            <table>
+                              <caption>Committed work-item audit records</caption>
+                              <thead>
+                                <tr>
+                                  <th>Recorded action</th>
+                                  <th>Time / reference</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {ex.event_references.map((ref) => (
+                                  <tr key={ref.id}>
+                                    <th scope="row">{title(ref.type)}</th>
+                                    <td>
+                                      {time(ref.at)}
+                                      <code>{ref.id}</code>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          )}
+                        </div>
+                        <aside>
+                          <h5>Original supporting documents</h5>
+                          <div className="we-sources">
+                            {ex.sources.map((d) => (
+                              <a
+                                key={d.file_hash}
+                                href={d.pdf_url}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Original PDF · {d.document_type ?? 'source'} · {d.document_id}
+                                <small>{d.filename}</small>
+                              </a>
+                            ))}
+                          </div>
+                          <button
+                            onClick={() => {
+                              setVisible(false);
+                              onOpen(ex.item_id);
+                            }}
+                          >
+                            Open supporting work item
+                          </button>
+                          <details>
+                            <summary>Evidence & provenance references</summary>
+                            <p>
+                              Operation {id} · Attempt {data?.attempt_id ?? 'Not recorded'}
+                            </p>
+                            <pre>
+                              {JSON.stringify(
+                                {
+                                  milestone_event_ids: stage.event_ids,
+                                  sources: ex.sources,
+                                  evidence: ex.evidence,
+                                  field_citations: ex.checked_fields,
+                                },
+                                null,
+                                2,
+                              )}
+                            </pre>
+                          </details>
+                        </aside>
+                      </div>
+                    </div>
+                  </details>
+                );
+              })}
+              {!matching.length && (
+                <p className="we-empty">
+                  {logQuery
+                    ? 'No recorded entries match this search.'
+                    : ['Running', 'Awaiting record', 'Not Started'].includes(stage.status)
+                      ? 'No completed case results have been committed for this stage yet.'
+                      : 'No qualifying case example was recorded in this scope. No executed subtask or exception is inferred.'}
+                </p>
+              )}
+              {matching.length > 6 && (
+                <nav className="we-log-pages" aria-label="Execution log pages">
+                  <button disabled={!logPage} onClick={() => setLogPage((p) => p - 1)}>
+                    Previous entries
+                  </button>
+                  <span>
+                    {logPage * 6 + 1}–{Math.min(matching.length, logPage * 6 + 6)} of{' '}
+                    {matching.length} recorded entries
+                  </span>
+                  <button
+                    disabled={(logPage + 1) * 6 >= matching.length}
+                    onClick={() => setLogPage((p) => p + 1)}
+                  >
+                    Next entries
+                  </button>
+                </nav>
+              )}
+              <details className="we-provenance">
+                <summary>Shared operation references & timestamps</summary>
+                <p>
+                  Operation {id} · Attempt {data?.attempt_id ?? 'Not recorded'}
+                </p>
                 <pre>
                   {JSON.stringify(
                     {
-                      event_ids: s.event_ids,
-                      case_ids: s.case_ids,
-                      source_document_ids: s.source_document_ids,
+                      event_ids: stage.event_ids,
+                      case_ids: stage.case_ids,
+                      source_document_ids: stage.source_document_ids,
                     },
                     null,
                     2,
                   )}
                 </pre>
               </details>
-            </article>
-          ))}
-        </div>
-        {done && (
-          <section className="we-outcomes" aria-label="Recorded operation outcomes">
-            {data.outcomes.map((o) => (
-              <button key={o.id} onClick={() => select(o.label, o.case_ids)}>
-                <strong>{o.case_ids.length}</strong>
-                <span>{o.label}</span>
-              </button>
-            ))}
-          </section>
-        )}
-        {chosen && (
-          <section className="we-cases" aria-label="Execution contributing cases">
-            <h3>
-              {chosen.label} · {chosen.ids.length} references
-            </h3>
-            <label>
-              Search operation cases
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setPage(0);
-                }}
-              />
-            </label>
-            {cases.slice(page * 10, page * 10 + 10).map((c) => (
-              <button
-                key={c.id}
-                onClick={() => {
-                  setVisible(false);
-                  onOpen(c.id);
-                }}
-              >
-                {c.customer_id} · {c.id} · {c.status}
-              </button>
-            ))}
-            {chosen.ids.some((i) => !data?.current_cases.some((c) => c.id === i)) && (
+            </section>
+          ) : (
+            <section className="we-summary" aria-label="Recorded operation outcomes">
+              <h3 ref={stageHeading} tabIndex={-1}>
+                Work Performed by Ledgerline
+              </h3>
               <p>
-                Some attempted references are unavailable in this session. Their blocked outcomes do
-                not grant access to another session.
+                Prepared administrative checks remain open until Maya explicitly verifies and
+                approves them. Exception routing is not financial approval.
               </p>
-            )}
-            {cases.length > 10 && (
-              <nav>
-                <button disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
-                  Previous cases
-                </button>
-                <span>
-                  {page + 1} / {Math.ceil(cases.length / 10)}
-                </span>
+              {data?.automatically_closed != null && (
+                <p className="we-closure-count">
+                  <strong>{data.automatically_closed} automatically closed</strong> · Preparation is
+                  not approval.
+                </p>
+              )}
+              <div className="we-outcomes">
+                {data?.outcomes.map((o) => (
+                  <button key={o.id} onClick={() => select(o.label, o.case_ids)}>
+                    <strong>{o.case_ids.length}</strong>
+                    <span>{o.label}</span>
+                  </button>
+                ))}
+              </div>
+              <div className="we-next">
+                <h4>Maya retains accountability</h4>
+                <p>
+                  Ledgerline has prepared the routine checks. Maya must verify and approve eligible
+                  results before they are considered closed.
+                </p>
                 <button
-                  disabled={(page + 1) * 10 >= cases.length}
-                  onClick={() => setPage((p) => p + 1)}
+                  className="mw-primary"
+                  disabled={!pending || data?.read_only}
+                  onClick={() => {
+                    setVisible(false);
+                    onContinue();
+                  }}
                 >
-                  Next cases
+                  Continue to Maya’s Review
                 </button>
-              </nav>
-            )}
-          </section>
-        )}
-        {done && (
-          <section className="we-next">
-            <div>
-              <h3>Maya retains accountability</h3>
-              <p>
-                Ledgerline has prepared the routine checks. Maya must verify and approve eligible
-                results before they are considered closed.
-              </p>
-            </div>
-            <button
-              className="mw-primary"
-              disabled={!pending}
-              onClick={() => {
-                setVisible(false);
-                onContinue();
-              }}
-            >
-              Continue to Maya’s Review
-            </button>
-          </section>
-        )}
-        <footer>
-          <p>{data?.scope_note}</p>
-          <small>
-            Saved evidence is historical. Original PDFs are integrity-checked when opened. No
-            financial changes or model requests were made.
-          </small>
+              </div>
+            </section>
+          )}
+          {chosen && (
+            <section className="we-cases" aria-label="Execution contributing cases">
+              <h4>
+                {chosen.label} · {chosen.ids.length} references
+              </h4>
+              <label>
+                Search operation cases
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setPage(0);
+                  }}
+                />
+              </label>
+              {cases.slice(page * 10, page * 10 + 10).map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => {
+                    setVisible(false);
+                    onOpen(c.id);
+                  }}
+                >
+                  {c.customer_id} · {c.id} · {c.status}
+                </button>
+              ))}
+              {chosen.ids.some((i) => !data?.current_cases.some((c) => c.id === i)) && (
+                <p>
+                  Some attempted references are unavailable in this session. No cross-session access
+                  is granted.
+                </p>
+              )}
+              {cases.length > 10 && (
+                <nav>
+                  <button disabled={!page} onClick={() => setPage((p) => p - 1)}>
+                    Previous cases
+                  </button>
+                  <span>
+                    {page + 1} / {Math.ceil(cases.length / 10)}
+                  </span>
+                  <button
+                    disabled={(page + 1) * 10 >= cases.length}
+                    onClick={() => setPage((p) => p + 1)}
+                  >
+                    Next cases
+                  </button>
+                </nav>
+              )}
+            </section>
+          )}
+        </div>
+        <footer className="we-navigation">
+          <button disabled={!step} onClick={() => navigate(step - 1)}>
+            Previous Step
+          </button>
+          <span>
+            {step < 4 ? `${step + 1} of 4 · ${stage.label}` : 'Recorded results'} · Navigation never
+            reruns processing
+          </span>
+          <button
+            className="mw-primary"
+            disabled={step === 4 || (step === 3 && !done)}
+            onClick={() => navigate(step + 1)}
+          >
+            Next Step
+          </button>
         </footer>
       </dialog>
     </>
   );
+}
+function Fields({ fields }: { fields: [string, unknown][] }) {
+  return (
+    <table className="we-fields">
+      <thead>
+        <tr>
+          <th>Extracted field</th>
+          <th>Recorded value</th>
+        </tr>
+      </thead>
+      <tbody>
+        {fields.map(([k, v]) => (
+          <tr key={k}>
+            <th scope="row">{k}</th>
+            <td>{String(v ?? 'Not recorded')}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function visibleFields(fields: Record<string, unknown>) {
+  const priority = [
+    'Invoice total',
+    'Subscription amount',
+    'Payment amount',
+    'Contract status',
+    'Effective date',
+    'Document ID',
+  ];
+  return Object.entries(fields).sort(([a], [b]) => {
+    const left = priority.indexOf(a),
+      right = priority.indexOf(b);
+    return (left < 0 ? 99 : left) - (right < 0 ? 99 : right);
+  });
 }

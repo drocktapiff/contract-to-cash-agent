@@ -29,6 +29,7 @@ def review_prepared(page, expected=None):
 def dismiss_work_execution(page):
     """Inspect genuine completion before returning to the existing workflow."""
     dialog = page.get_by_role("dialog", name="Ledgerline at Work", exact=True)
+    dialog.get_by_role("button", name="Results", exact=False).click()
     expect(
         dialog.get_by_role("heading", name="Work Performed by Ledgerline", exact=True)
     ).to_be_visible()

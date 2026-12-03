@@ -11,7 +11,7 @@ from scripts.smoke_web import ready
 from scripts.review_browser import review_prepared
 
 
-def main():
+def main(primary=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screenshots", type=Path)
     args = parser.parse_args()
@@ -77,17 +77,14 @@ def main():
                     page.goto("/", wait_until="networkidle")
                     page.get_by_role("button", name="Load Sample Documents", exact=True).click()
                     sid = confirm("Load Sample Documents", "/load")["session_id"]
-                    responsibilities = page.get_by_role(
-                        "region", name="Maya’s Responsibilities", exact=True
-                    )
-                    for name in ("Validation", "Reconciliation", "Auditing", "Documentation"):
-                        expect(
-                            responsibilities.get_by_role("heading", name=name, exact=True)
-                        ).to_be_visible()
-                    capture("01-maya-responsibilities.png")
-                    page.get_by_role("button", name="Select All Matching", exact=True).click()
-                    page.get_by_role("button", name="AI Powered Close", exact=True).click()
-                    prepared = confirm("AI Powered Close", "/selected/close")
+                    assert page.locator(".we-responsibilities").count() == 0
+                    if primary:
+                        page.get_by_role("button", name="Process All Work", exact=True).click()
+                        prepared = confirm("Process All Work", "/process/auto_all")
+                    else:
+                        page.get_by_role("button", name="Select All Matching", exact=True).click()
+                        page.get_by_role("button", name="AI Powered Close", exact=True).click()
+                        prepared = confirm("AI Powered Close", "/selected/close")
                     assert (
                         prepared["prepared_for_review"] == 73
                         and prepared["automatically_closed"] == 0
@@ -95,7 +92,7 @@ def main():
                     work = page.get_by_role("dialog", name="Ledgerline at Work", exact=True)
                     expect(work).to_be_visible()
                     expect(
-                        work.get_by_role("heading", name="Work Performed by Ledgerline", exact=True)
+                        work.get_by_role("heading", name="Validation", exact=True)
                     ).to_be_visible()
                     expect(work).to_contain_text("No live AI model request.")
                     expect(page.get_by_test_id("awaiting_review")).to_have_text("73")
@@ -105,27 +102,33 @@ def main():
                     recorded = page.request.get(prefix + "/work-executions/" + opid).json()
                     assert recorded["status"] == "completed"
                     assert [len(o["case_ids"]) for o in recorded["outcomes"]] == [73, 73, 29, 0]
+                    expect(
+                        work.get_by_role("button", name="Previous Step", exact=True)
+                    ).to_be_disabled()
                     for stage in recorded["stages"]:
                         expect(
-                            work.get_by_role(
-                                "article", name=stage["label"] + " execution", exact=True
+                            work.get_by_role("navigation", name="Execution stages").get_by_role(
+                                "button", name=stage["label"], exact=False
                             )
                         ).to_be_visible()
-                    capture("02-ledgerline-at-work.png")
-                    capture("03-work-performed.png")
+                    capture("01-execution-viewer.png")
                     before = page.request.get(prefix + "/events").json()
                     post_count = len(posts)
                     for index, stage in enumerate(recorded["stages"], 4):
                         panel = work.get_by_role(
-                            "article", name=stage["label"] + " execution", exact=True
+                            "region", name=stage["label"] + " execution", exact=True
                         )
-                        panel.get_by_text("See What Ledgerline Did", exact=True).click()
-                        assert stage["examples"], stage
-                        ex = stage["examples"][0]
+                        assert stage["entries"], stage
+                        ex = stage["entries"][0]
+                        entry = panel.locator(".we-log-entry").first
+                        entry.locator("summary").first.click()
+                        expect(entry).to_have_attribute("open", "")
                         expect(panel).to_contain_text(ex["item_id"])
                         if stage["id"] == "validation":
-                            expect(panel).to_contain_text(ex["value"])
-                            expect(panel).to_contain_text(ex["source_document_id"])
+                            fields = ex["checked_fields"][0]
+                            expect(entry).to_contain_text(fields["document_id"])
+                            for value in list(fields["fields"].values())[:5]:
+                                expect(entry).to_contain_text(str(value))
                         elif stage["id"] == "reconciliation":
                             for value in ex["comparison"].values():
                                 expect(panel).to_contain_text(str(value))
@@ -141,11 +144,25 @@ def main():
                         expect(link).to_be_visible()
                         pdf = page.request.get(link.get_attribute("href"))
                         assert pdf.ok and pdf.body().startswith(b"%PDF-")
-                        if args.screenshots:
-                            panel.screenshot(
-                                path=str(args.screenshots / f"{index:02}-{stage['id']}-example.png")
+                        capture(f"{index-2:02}-{stage['id']}-evidence.png")
+                        if stage["id"] == "validation":
+                            work.get_by_role("button", name="Next Step", exact=True).focus()
+                            page.keyboard.press("Enter")
+                            expect(
+                                work.get_by_role("heading", name="Reconciliation", exact=True)
+                            ).to_be_visible()
+                            work.get_by_role("button", name="Previous Step", exact=True).click()
+                            expect(work.locator(".we-log-entry").first).to_have_attribute(
+                                "open", ""
                             )
-                        panel.get_by_text("See What Ledgerline Did", exact=True).click()
+                        work.get_by_role("button", name="Next Step", exact=True).click()
+                    expect(
+                        work.get_by_role("heading", name="Work Performed by Ledgerline", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        work.get_by_role("button", name="Next Step", exact=True)
+                    ).to_be_disabled()
+                    capture("06-final-results.png")
                     assert len(posts) == post_count
                     assert page.request.get(prefix + "/events").json() == before
                     work.get_by_role("button", name="Close work execution", exact=True).click()
@@ -160,22 +177,77 @@ def main():
                     page.get_by_role("button", name="Maya — Revenue Operations", exact=True).click()
                     expect(work).not_to_be_visible()
                     page.reload(wait_until="networkidle")
-                    page.get_by_role("button", name="View Work Performed", exact=True).click()
+                    page.get_by_role("button", name="View Work Completed", exact=True).click()
                     expect(
-                        work.get_by_role("heading", name="Work Performed by Ledgerline", exact=True)
+                        work.get_by_role("heading", name="Validation", exact=True)
                     ).to_be_visible()
+                    expect(work.locator(".we-record")).to_contain_text("completed")
+                    expect(work.locator(".we-log-entry").first).to_be_visible()
+                    capture("08-reopened-execution.png")
                     expect(work.get_by_label("Saved execution", exact=True)).to_have_value(opid)
                     assert (
                         page.request.get(prefix + "/work-executions/" + opid).json()["stages"]
                         == recorded["stages"]
                     )
                     assert page.request.get(prefix + "/events").json() == before
+                    # Intrinsic label/select widths must also fit Windows classic gutters.
+                    for width in (320, 360, 390, 430):
+                        page.set_viewport_size({"width": width, "height": 844})
+                        for label in (
+                            "Validation",
+                            "Reconciliation",
+                            "Auditing",
+                            "Documentation",
+                            "Results",
+                        ):
+                            work.get_by_role("navigation", name="Execution stages").get_by_role(
+                                "button", name=label, exact=False
+                            ).click()
+                            for container in (
+                                work,
+                                work.locator(".we-body"),
+                                work.locator(".we-sequence"),
+                            ):
+                                assert container.evaluate(
+                                    "el=>el.scrollWidth<=el.clientWidth"
+                                ), container.evaluate(
+                                    """el=>({
+                                    width:el.clientWidth, scroll:el.scrollWidth,
+                                    overflow:[...el.querySelectorAll('*')].filter(n=>n.getBoundingClientRect().right>el.getBoundingClientRect().right)
+                                      .slice(0,12).map(n=>({tag:n.tagName,cls:n.className,width:n.getBoundingClientRect().width}))
+                                })"""
+                                )
+                    work.get_by_role("navigation", name="Execution stages").get_by_role(
+                        "button", name="Validation", exact=False
+                    ).click()
                     page.set_viewport_size({"width": 390, "height": 844})
-                    expect(work).to_be_visible()
+                    assert len(posts) == post_count
+                    assert page.request.get(prefix + "/events").json() == before
+                    work.locator(".we-log-entry").first.locator("summary").first.click()
+                    expect(work.locator(".we-log-entry").first).to_have_attribute("open", "")
                     assert work.evaluate(
                         "el=>el.scrollWidth<=el.clientWidth"
-                    ), "Mobile execution overflow"
+                    ), "Expanded mobile overflow"
+                    work.locator(".we-fields").first.scroll_into_view_if_needed()
                     capture("09-mobile-execution.png")
+                    page.emulate_media(color_scheme="dark")
+                    assert work.evaluate(r"""el => {
+                        const rgb = s => s.match(/[\d.]+/g).slice(0,3).map(Number).map(v => {
+                            v /= 255; return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
+                        });
+                        const lum = s => { const c=rgb(s); return .2126*c[0]+.7152*c[1]+.0722*c[2]; };
+                        const contrast = (a,b) => (Math.max(lum(a),lum(b))+.05)/(Math.min(lum(a),lum(b))+.05);
+                        const heading=el.querySelector('h2'), cell=el.querySelector('tbody th');
+                        return contrast(getComputedStyle(heading).color,getComputedStyle(el).backgroundColor)>=4.5
+                            && contrast(getComputedStyle(cell).color,getComputedStyle(cell).backgroundColor)>=4.5;
+                    }"""), "Dark heading and table labels must meet text contrast"
+                    capture("10-dark-execution.png")
+                    page.set_viewport_size({"width": 1920, "height": 1080})
+                    capture("11-dark-desktop-execution.png")
+                    page.emulate_media(color_scheme="light")
+                    work.get_by_role("navigation", name="Execution stages").get_by_role(
+                        "button", name="Results", exact=False
+                    ).click()
                     page.set_viewport_size({"width": 1920, "height": 1080})
                     work.get_by_role("button", name="Continue to Maya’s Review", exact=True).click()
                     expect(work).not_to_be_visible()
@@ -185,7 +257,7 @@ def main():
                     expect(
                         page.get_by_role("group", name="Work queue filters", exact=True)
                     ).to_be_in_viewport()
-                    capture("08-maya-review-queue.png")
+                    capture("07-maya-review-queue.png")
                     page.get_by_role("button", name="Awaiting My Review", exact=True).click()
                     page.locator(".mw-item-link").first.click()
                     detail = page.get_by_role("dialog").filter(
@@ -204,7 +276,6 @@ def main():
                     expect(link).to_be_visible()
                     pdf = page.request.get(link.get_attribute("href"))
                     assert pdf.ok and pdf.body().startswith(b"%PDF-")
-                    capture("02-individual-evidence-review.png")
                     d.get_by_label("Review actor attribution", exact=True).fill(
                         "Maya browser fixture reviewer"
                     )
@@ -223,11 +294,13 @@ def main():
                     expect(page.get_by_test_id("awaiting_review")).to_have_text("72")
                     review_prepared(page, 72)
                     expect(page.get_by_test_id("reviewed_closed")).to_have_text("73")
-                    capture("03-bulk-attested-review.png")
-                    page.get_by_role("button", name="Select All Remaining Work", exact=True).click()
-                    page.get_by_role("button", name="Escalate to Sarah", exact=True).click()
-                    handoff = confirm("Escalate Selected to Sarah", "/selected/escalate")
-                    assert handoff["handoffs_created"] == 29
+                    if not primary:
+                        page.get_by_role(
+                            "button", name="Select All Remaining Work", exact=True
+                        ).click()
+                        page.get_by_role("button", name="Escalate to Sarah", exact=True).click()
+                        handoff = confirm("Escalate Selected to Sarah", "/selected/escalate")
+                        assert handoff["handoffs_created"] == 29
                     page.get_by_role(
                         "button", name="Sarah — Management Command Center", exact=True
                     ).click()
@@ -273,7 +346,7 @@ def main():
                 process.kill()
                 process.wait(timeout=10)
     print(
-        "PASS: actual Validation / Reconciliation / Auditing / Documentation evidence and PDFs; 73 prepared, zero automatic closure, retained progress/reload, mobile, 1 individual + 72 bulk reviews, 29 Sarah handoffs and no paid calls."
+        "PASS: actual Validation / Reconciliation / Auditing / Documentation evidence and PDFs; 73 prepared, zero automatic closure, retained progress/reload, keyboard, mobile widths 320–430, light/dark, 1 individual + 72 bulk reviews, 29 unresolved cases and actual Sarah metrics; no paid calls."
     )
 
 

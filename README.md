@@ -24,6 +24,15 @@ Sarah’s persisted inbox. [Windows setup, demo flow, safeguards and screenshots
 The original Phase 6.1 application remains at `/legacy`; existing history is preserved.
 No OpenAI calls are needed for the document workflow.
 
+## Ledgerline 2.0 — Guided Execution Replay (Stage 3.5)
+
+**Ledgerline at Work** now presents saved processing as an inspectable execution log:
+Validation → Reconciliation → Auditing → Documentation, followed by actual outcomes
+and Maya’s mandatory review. Process All Work and selected AI Powered Close open the
+same full-width viewer while preserving their distinct routing rules. Expand real fields,
+comparisons, exceptions, PDFs and audit records; navigate manually without reprocessing.
+[Windows update, presenter walkthrough, scope, screenshots and tests](docs/LEDGERLINE2_STAGE35.md).
+
 ## Ledgerline 2.0 — Visible Automation Work (Stage 3.4)
 
 Maya’s four responsibilities — **Validation, Reconciliation, Auditing and Documentation** —
