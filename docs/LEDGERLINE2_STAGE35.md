@@ -132,7 +132,7 @@ browser workflows. New tests cover all bulk entry points, exact case-level facts
 committed audit references, idempotent repeats and interrupted rollback/retry. Browser
 coverage exercises both selected processing and primary Process All Work, every expanded
 stage, original PDF bytes, keyboard navigation, preserved expansion, reload/reopening,
-light/dark and mobile layout, one individual approval + 72 bulk approvals and Sarah’s
+light/dark and mobile layouts (320, 360, 390 and 430 pixels), one individual approval + 72 bulk approvals and Sarah’s
 actual 102/73/29 workflow counts. Navigation is checked against unchanged POST and journal
 counts. Existing browser assertions and human review steps remain enabled.
 
@@ -164,3 +164,8 @@ inspected for stage clarity, readable evidence, fixed navigation, overflow and t
 - [Mobile evidence](screenshots/stage35/09-mobile-execution.png)
 - [Dark mobile evidence](screenshots/stage35/10-dark-execution.png)
 - [Dark desktop evidence](screenshots/stage35/11-dark-desktop-execution.png)
+
+The initial Windows CI run exposed intrinsic sizing in the saved-execution selector and
+stage grid that overflowed at mobile width. Both controls now shrink to available space
+without hiding content. The regression checks the dialog, stage navigation and scroll
+region at 320, 360, 390 and 430 pixels; the original overflow assertion remains strict.

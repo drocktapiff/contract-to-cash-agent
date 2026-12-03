@@ -190,11 +190,39 @@ def main(primary=False):
                         == recorded["stages"]
                     )
                     assert page.request.get(prefix + "/events").json() == before
+                    # Intrinsic label/select widths must also fit Windows classic gutters.
+                    for width in (320, 360, 390, 430):
+                        page.set_viewport_size({"width": width, "height": 844})
+                        for label in (
+                            "Validation",
+                            "Reconciliation",
+                            "Auditing",
+                            "Documentation",
+                            "Results",
+                        ):
+                            work.get_by_role("navigation", name="Execution stages").get_by_role(
+                                "button", name=label, exact=False
+                            ).click()
+                            for container in (
+                                work,
+                                work.locator(".we-body"),
+                                work.locator(".we-sequence"),
+                            ):
+                                assert container.evaluate(
+                                    "el=>el.scrollWidth<=el.clientWidth"
+                                ), container.evaluate(
+                                    """el=>({
+                                    width:el.clientWidth, scroll:el.scrollWidth,
+                                    overflow:[...el.querySelectorAll('*')].filter(n=>n.getBoundingClientRect().right>el.getBoundingClientRect().right)
+                                      .slice(0,12).map(n=>({tag:n.tagName,cls:n.className,width:n.getBoundingClientRect().width}))
+                                })"""
+                                )
+                    work.get_by_role("navigation", name="Execution stages").get_by_role(
+                        "button", name="Validation", exact=False
+                    ).click()
                     page.set_viewport_size({"width": 390, "height": 844})
-                    expect(work).to_be_visible()
-                    assert work.evaluate(
-                        "el=>el.scrollWidth<=el.clientWidth"
-                    ), "Mobile execution overflow"
+                    assert len(posts) == post_count
+                    assert page.request.get(prefix + "/events").json() == before
                     work.locator(".we-log-entry").first.locator("summary").first.click()
                     expect(work.locator(".we-log-entry").first).to_have_attribute("open", "")
                     assert work.evaluate(
@@ -318,7 +346,7 @@ def main(primary=False):
                 process.kill()
                 process.wait(timeout=10)
     print(
-        "PASS: actual Validation / Reconciliation / Auditing / Documentation evidence and PDFs; 73 prepared, zero automatic closure, retained progress/reload, mobile, 1 individual + 72 bulk reviews, 29 Sarah handoffs and no paid calls."
+        "PASS: actual Validation / Reconciliation / Auditing / Documentation evidence and PDFs; 73 prepared, zero automatic closure, retained progress/reload, keyboard, mobile widths 320–430, light/dark, 1 individual + 72 bulk reviews, 29 unresolved cases and actual Sarah metrics; no paid calls."
     )
 
 
